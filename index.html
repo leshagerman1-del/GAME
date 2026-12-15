@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Братва Arena 3D Mobile</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+  body { margin: 0; overflow: hidden; background: #73b9f5; font-family: Arial, sans-serif; }
+  #hud { position: fixed; top: 12px; left: 15px; color: #fff; font-size: 18px; font-weight: bold; text-shadow: 1px 1px 3px #000; z-index: 10; }
+  #crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #ffeb3b; font-size: 24px; font-weight: bold; pointer-events: none; z-index: 10; }
+  #joy-zone { position: fixed; bottom: 25px; left: 25px; width: 120px; height: 120px; border-radius: 50%; background: rgba(255,255,255,0.2); border: 2px solid rgba(255,255,255,0.5); z-index: 10; }
+  #joy-knob { position: absolute; top: 35px; left: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,0.75); }
+  #btn-fire { position: fixed; bottom: 35px; right: 25px; width: 85px; height: 85px; border-radius: 50%; background: rgba(239,71,111,0.85); color: #fff; font-weight: bold; font-size: 15px; border: 3px solid #fff; z-index: 10; }
+  #btn-jump { position: fixed; bottom: 135px; right: 35px; width: 65px; height: 65px; border-radius: 50%; background: rgba(58,134,255,0.85); color: #fff; font-weight: bold; font-size: 13px; border: 2px solid #fff; z-index: 10; }
+  #start-screen { position: fixed; inset: 0; background: rgba(0,0,0,0.75); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 20; text-align: center; padding: 20px; }
+  #start-btn { padding: 15px 35px; font-size: 20px; font-weight: bold; background: #06d6a0; border: none; border-radius: 12px; color: #000; margin-top: 15px; }
+</style>
+</head>
+<body>
+<div id="hud">HP: 100 | Счёт: 0</div>
+<div id="crosshair">+</div>
+<div id="joy-zone"><div id="joy-knob"></div></div>
+<button id="btn-jump">ПРЫЖОК</button>
+<button id="btn-fire">ОГОНЬ</button>
+<div id="start-screen">
+  <h2>БРАТВА ARENA 3D</h2>
+  <p>Левый стик — бег | Свайп по экрану — камера</p>
+  <button id="start-btn">ИГРАТЬ</button>
+</div>
+<script src="https://cloudflare.com"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x73b9f5);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+dirLight.position.set(30, 50, 40);
+scene.add(dirLight);
+
+const loader = new THREE.TextureLoader();
+const loadTex = (url, fallbackCol) => {
+  const mat = new THREE.MeshLambertMaterial({ color: fallbackCol });
+  loader.load(url, (tex) => { mat.map = tex; mat.color.setHex(0xffffff); mat.needsUpdate = true; });
+  return mat;
+};
+
+const heroHeadMat = loadTex("bagesha.png", 0xffccaa);
+const enemyData = [
+  { id: "friend1", mat: loadTex("friend1.png", 0xff5555) },
+  { id: "friend2", mat: loadTex("friend2.png", 0xff9900) },
+  { id: "friend3", mat: loadTex("friend3.png", 0xaa55ff) }
+];
+
+const sounds = {
+  shoot: new Audio("shoot.mp3"),
+  friend1: { agro: new Audio("friend1_agro.mp3"), hit: new Audio("friend1_hit.mp3"), death: new Audio("friend1_death.mp3") },
+  friend2: { agro: new Audio("friend2_agro.mp3"), hit: new Audio("friend2_hit.mp3"), death: new Audio("friend2_death.mp3") }
+};
+const playSnd = (snd) => { if (snd) { snd.currentTime = 0; snd.play().catch(()=>{}); } };
+
+// Поле, стены, горы и деревья
+const LIMIT = 28;
+const obstacles = [];
+const addBox = (w, h, d, x, y, z, col, isObs = false) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: col }));
+  m.position.set(x, y, z);
+  scene.add(m);
+  if (isObs) obstacles.push({ x, z, hw: w / 2 + 0.5, hd: d / 2 + 0.5 });
+};
+
+for (let gx = -60; gx <= 60; gx += 20)
+  for (let gz = -60; gz <= 60; gz += 20)
+    addBox(20, 1, 20, gx, -0.5, gz, ((gx + gz) / 20) % 2 === 0 ? 0x378732 : 0x2d7029);
+
+addBox(LIMIT * 2, 3, 1, 0, 1.5, LIMIT, 0x666666, true);
+addBox(LIMIT * 2, 3, 1, 0, 1.5, -LIMIT, 0x666666, true);
+addBox(1, 3, LIMIT * 2, LIMIT, 1.5, 0, 0x666666, true);
+addBox(1, 3, LIMIT * 2, -LIMIT, 1.5, 0, 0x666666, true);
+[[-10, 10], [12, 8], [-8, -12], [11, -11], [0, 16]].forEach(p => addBox(3, 2, 3, p[0], 1, p[1], 0x808080, true));
+
+addBox(9, 9, 9, 35, 32, 45, 0xffee00);
+for (let i = 0; i < 24; i++) {
+  const a = (i / 24) * Math.PI * 2, dist = 48 + Math.random() * 10, h = 12 + Math.random() * 18;
+  addBox(18, h, 18, Math.cos(a) * dist, h / 2, Math.sin(a) * dist, 0x5a6b82);
+}
+for (let i = 0; i < 35; i++) {
+  const a = Math.random() * Math.PI * 2, dist = 31 + Math.random() * 12;
+  const tx = Math.cos(a) * dist, tz = Math.sin(a) * dist;
+  addBox(0.7, 3, 0.7, tx, 1.5, tz, 0x6b4423);
+  addBox(3.4, 1.5, 3.4, tx, 3.5, tz, 0x228b22);
+}
+function buildHuman(headMat, shirtCol, pantsCol, isHero = false) {
+  const root = new THREE.Group();
+  const mk = (w, h, d, y, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.y = y; return m; };
+  const sMat = new THREE.MeshLambertMaterial({ color: shirtCol });
+  const pMat = new THREE.MeshLambertMaterial({ color: pantsCol });
+  root.add(mk(0.8, 0.9, 0.45, 1.25, sMat));
+  const hs = isHero ? 0.95 : 1.15;
+  root.add(mk(hs, hs, hs, 2.2, headMat));
+
+  const limb = (x, y, h, mat) => { const g = new THREE.Group(); g.position.set(x, y, 0); g.add(mk(0.26, h, 0.26, -h / 2, mat)); root.add(g); return g; };
+  root.parts = { la: limb(-0.55, 1.65, 0.75, sMat), ra: limb(0.55, 1.65, 0.75, sMat), ll: limb(-0.22, 0.8, 0.8, pMat), rl: limb(0.22, 0.8, 0.8, pMat) };
+  scene.add(root);
+  return root;
+}
+
+const player = buildHuman(heroHeadMat, 0x3a86ff, 0x1e2840, true);
+const gun = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 1.0), new THREE.MeshLambertMaterial({ color: 0x333333 }));
+gun.position.set(0, -0.6, 0.45);
+player.parts.ra.add(gun);
+
+let hp = 100, score = 0, yaw = 0, pitch = 0.15, velY = 0, grounded = true, animT = 0, started = false;
+let joyX = 0, joyY = 0, lookTouchId = null, lastLookX = 0, lastLookY = 0;
+const bullets = [], enemies = [], dying = [];
+
+function spawnEnemy() {
+  const a = Math.random() * Math.PI * 2, d = 18 + Math.random() * 7;
+  const pick = enemyData[Math.floor(Math.random() * enemyData.length)];
+  const cols = [0xef476f, 0xff9f1c, 0x9b5de5];
+  const e = buildHuman(pick.mat, cols[Math.floor(Math.random() * cols.length)], 0x22222c);
+  e.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
+  e.fid = pick.id; e.phase = Math.random() * 6; e.atkCd = 0; e.agroCd = 1 + Math.random() * 2;
+  enemies.push(e);
+}
+for (let i = 0; i < 5; i++) spawnEnemy();
+
+// Сенсорное управление
+document.getElementById("start-btn").onclick = () => { document.getElementById("start-screen").style.display = "none"; started = true; };
+const joyZone = document.getElementById("joy-zone"), joyKnob = document.getElementById("joy-knob");
+joyZone.addEventListener("touchmove", (ev) => {
+  const t = ev.targetTouches[0], r = joyZone.getBoundingClientRect();
+  let dx = t.clientX - (r.left + 60), dy = t.clientY - (r.top + 60);
+  const dist = Math.min(40, Math.hypot(dx, dy)), ang = Math.atan2(dy, dx);
+  joyX = (Math.cos(ang) * dist) / 40; joyY = (Math.sin(ang) * dist) / 40;
+  joyKnob.style.transform = `translate(${Math.cos(ang) * dist}px, ${Math.sin(ang) * dist}px)`;
+});
+joyZone.addEventListener("touchend", () => { joyX = joyY = 0; joyKnob.style.transform = "translate(0,0)"; });
+
+window.addEventListener("touchstart", (ev) => {
+  for (let t of ev.changedTouches) if (t.clientX > window.innerWidth * 0.4 && lookTouchId === null) { lookTouchId = t.identifier; lastLookX = t.clientX; lastLookY = t.clientY; }
+});
+window.addEventListener("touchmove", (ev) => {
+  for (let t of ev.changedTouches) if (t.identifier === lookTouchId) {
+    yaw -= (t.clientX - lastLookX) * 0.007;
+    pitch = Math.max(-0.4, Math.min(0.6, pitch + (t.clientY - lastLookY) * 0.005));
+    lastLookX = t.clientX; lastLookY = t.clientY;
+  }
+});
+window.addEventListener("touchend", (ev) => { for (let t of ev.changedTouches) if (t.identifier === lookTouchId) lookTouchId = null; });
+
+document.getElementById("btn-jump").addEventListener("touchstart", () => { if (grounded && hp > 0) { velY = 0.22; grounded = false; } });
+document.getElementById("btn-fire").addEventListener("touchstart", () => {
+  if (hp <= 0) { hp = 100; score = 0; player.position.set(0, 0, 0); document.getElementById("hud").innerText = "HP: 100 | Счёт: 0"; return; }
+  playSnd(sounds.shoot);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: 0xffee00 }));
+  b.position.copy(player.position).add(new THREE.Vector3(0, 1.5, 0));
+  b.dir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+  b.life = 2.0; scene.add(b); bullets.push(b);
+});
+
+const canMove = (nx, nz) => Math.abs(nx) < LIMIT - 1 && Math.abs(nz) < LIMIT - 1 && !obstacles.some(o => Math.abs(nx - o.x) < o.hw && Math.abs(nz - o.z) < o.hd);
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, clock.getDelta());
+  if (!started || hp <= 0) { renderer.render(scene, camera); return; }
+
+  player.rotation.y = yaw;
+  const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), right = new THREE.Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
+  const step = new THREE.Vector3().addScaledVector(fwd, -joyY).addScaledVector(right, joyX);
+  if (step.length() > 0) {
+    step.normalize().multiplyScalar(8.5 * dt);
+    if (canMove(player.position.x + step.x, player.position.z)) player.position.x += step.x;
+    if (canMove(player.position.x, player.position.z + step.z)) player.position.z += step.z;
+    animT += dt * 12; const sw = Math.sin(animT) * 0.7;
+    player.parts.ll.rotation.x = sw; player.parts.rl.rotation.x = -sw; player.parts.la.rotation.x = -sw * 0.6;
+  } else { player.parts.ll.rotation.x = player.parts.rl.rotation.x = player.parts.la.rotation.x = 0; }
+  player.parts.ra.rotation.x = -1.3;
+
+  velY -= 0.6 * dt; player.position.y += velY;
+  if (player.position.y <= 0) { player.position.y = 0; velY = 0; grounded = true; }
+
+  camera.position.set(player.position.x - Math.sin(yaw) * 7.5 + Math.cos(yaw) * 1.2, player.position.y + 3.2 + pitch * 4, player.position.z - Math.cos(yaw) * 7.5 - Math.sin(yaw) * 1.2);
+  camera.lookAt(player.position.x + Math.sin(yaw) * 4, player.position.y + 2.0 - pitch * 2, player.position.z + Math.cos(yaw) * 4);
+
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i]; b.position.addScaledVector(b.dir, 36 * dt); b.life -= dt;
+    const hitIdx = enemies.findIndex(e => Math.abs(b.position.x - e.position.x) < 0.9 && Math.abs(b.position.z - e.position.z) < 0.9);
+    if (hitIdx !== -1) {
+      const v = enemies.splice(hitIdx, 1)[0];
+      if (sounds[v.fid]) playSnd(sounds[v.fid].death);
+      v.deathT = 1.0; dying.push(v);
+      scene.remove(b); bullets.splice(i, 1);
+      score += 10; document.getElementById("hud").innerText = `HP: ${hp} | Счёт: ${score}`; spawnEnemy();
+    } else if (b.life <= 0) { scene.remove(b); bullets.splice(i, 1); }
+  }
+
+  for (let i = dying.length - 1; i >= 0; i--) {
+    const d = dying[i]; d.deathT -= dt; d.rotation.x = THREE.MathUtils.lerp(d.rotation.x, -1.57, dt * 10); d.position.y = THREE.MathUtils.lerp(d.position.y, 0.35, dt * 10);
+    if (d.deathT <= 0) { scene.remove(d); dying.splice(i, 1); }
+  }
+
+  enemies.forEach(e => {
+    e.lookAt(player.position.x, 0, player.position.z);
+    const dist = e.position.distanceTo(player.position);
+    e.atkCd = Math.max(0, e.atkCd - dt); e.agroCd = Math.max(0, e.agroCd - dt);
+    if (dist > 1.7) {
+      e.translateZ(4.5 * dt); e.phase += dt * 13; const sw = Math.sin(e.phase) * 0.75;
+      e.parts.ll.rotation.x = sw; e.parts.rl.rotation.x = -sw; e.parts.la.rotation.x = -sw; e.parts.ra.rotation.x = sw;
+      if (dist < 14 && e.agroCd <= 0) { if (sounds[e.fid]) playSnd(sounds[e.fid].agro); e.agroCd = 6.0; }
+    } else {
+      e.parts.ll.rotation.x = e.parts.rl.rotation.x = 0;
+      const p = Math.sin(clock.elapsedTime * 16) * 1.2 - 1.0; e.parts.la.rotation.x = p; e.parts.ra.rotation.x = -p - 2.0;
+      if (e.atkCd <= 0) {
+        hp -= 15; e.atkCd = 0.85; if (sounds[e.fid]) playSnd(sounds[e.fid].hit);
+        document.getElementById("hud").innerText = hp > 0 ? `HP: ${hp} | Счёт: ${score}` : `ВЫ ПОГИБЛИ! Счёт: ${score} (Жми ОГОНЬ)`;
+      }
+    }
+  });
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
